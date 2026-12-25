@@ -20,11 +20,27 @@ from .metrics import RequestResult
 TokenCallback = Callable[[int], None]
 
 
+def _iter_lines(resp: httpx.Response) -> Iterator[str]:
+    """応答を LF / CRLF だけで行に分ける。
+
+    httpx の iter_lines() は str.splitlines() と同じく U+2028 や U+0085 でも行を分けるが、
+    これらは JSON の文字列にそのまま現れうる (モデルが生成すると data 行が途中で切れる)。
+    """
+    buf = ""
+    for text in resp.iter_text():
+        buf += text
+        *lines, buf = buf.split("\n")
+        for line in lines:
+            yield line.removesuffix("\r")
+    if buf:
+        yield buf.removesuffix("\r")
+
+
 def _iter_sse(resp: httpx.Response) -> Iterator[tuple[str | None, str]]:
     """SSE の (event 名, data 文字列) を順に返す。"""
     event: str | None = None
     data_lines: list[str] = []
-    for line in resp.iter_lines():
+    for line in _iter_lines(resp):
         if line == "":
             # 空行でイベントが確定する
             if data_lines:
