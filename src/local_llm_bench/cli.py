@@ -120,6 +120,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     monitor = ResourceMonitor(interval=cfg.get("monitor_interval", 0.5), csv_path=out_dir / "monitor.csv")
     monitor.start()
     results: list[RequestResult] = []
+    records: list[dict[str, Any]] = []  # 今回の実行分 (results.jsonl は追記なので、前回の分も含みうる)
     rounds: list[dict[str, Any]] = []   # 同時送信 (concurrency > 1) の回ごとの合計スループット
     jsonl = (out_dir / "results.jsonl").open("a", encoding="utf-8")
     plan = [(s, i, i < cfg["warmup"]) for s in cfg["scenarios"] for i in range(cfg["warmup"] + cfg["repeats"])]
@@ -159,6 +160,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                     rec["concurrency"] = conc
                     jsonl.write(json.dumps(rec, ensure_ascii=False) + "\n")
                     jsonl.flush()
+                    records.append(rec)
                     if r.error:
                         log.error("%s %s: %s", scen["name"], tag, r.error)
                     else:
@@ -192,7 +194,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     (out_dir / "summary.json").write_text(
         json.dumps(
             {"label": args.label, "scenarios": [s.__dict__ for s in summaries], "resources": peaks,
-             "needle": _needle_summary(out_dir / "results.jsonl"), "concurrency_rounds": rounds},
+             "needle": _needle_summary(records), "concurrency_rounds": rounds},
             ensure_ascii=False,
             indent=2,
         ),
@@ -265,14 +267,11 @@ def _round_stats(name: str, conc: int, rs: list[RequestResult]) -> dict[str, Any
     }
 
 
-def _needle_summary(jsonl_path: Path) -> dict[str, Any]:
-    """results.jsonl から、シナリオごとの合言葉の正解数を集計する (warmup は除く)。"""
+def _needle_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
+    """シナリオごとの合言葉の正解数を集計する (warmup と、エラーで答えが返らなかった試行は除く)。"""
     out: dict[str, Any] = {}
-    if not jsonl_path.exists():
-        return out
-    for line in jsonl_path.read_text(encoding="utf-8").splitlines():
-        rec = json.loads(line)
-        if "needle_found" not in rec or rec.get("warmup"):
+    for rec in records:
+        if "needle_found" not in rec or rec.get("warmup") or rec.get("error"):
             continue
         st = out.setdefault(rec["scenario"], {"n": 0, "found": 0, "prompt_tokens": []})
         st["n"] += 1
@@ -382,10 +381,11 @@ def cmd_quality(args: argparse.Namespace) -> int:
             content = r.extra.get("content", "")
             pred = extract_answer(it["set"], content) if not r.error else None
             ok = is_correct(it["set"], pred, it["answer"])
-            st = stats.setdefault(it["set"], {"n": 0, "ok": 0, "no_answer": 0, "truncated": 0, "tokens": 0})
+            st = stats.setdefault(it["set"], {"n": 0, "ok": 0, "no_answer": 0, "truncated": 0, "tokens": 0, "errors": 0})
             st["n"] += 1
             st["ok"] += int(ok)
-            st["no_answer"] += int(pred is None)
+            st["errors"] += int(r.error is not None)
+            st["no_answer"] += int(pred is None and r.error is None)
             st["truncated"] += int(r.finish_reason in ("length", "max_tokens"))
             st["tokens"] += r.completion_tokens or 0
             rec = {**it, "pred": pred, "correct": ok, "finish_reason": r.finish_reason, "error": r.error,
@@ -399,17 +399,21 @@ def cmd_quality(args: argparse.Namespace) -> int:
                 log.error("%s #%s: %s", it["set"], it["id"], r.error)
 
     table = Table(title=f"{args.label} 品質")
-    for col in ("set", "正答", "正答率", "答え無し", "打ち切り", "平均出力 tok"):
+    for col in ("set", "正答", "正答率", "答え無し", "打ち切り", "エラー", "平均出力 tok"):
         table.add_column(col, justify="right" if col != "set" else "left")
     summary = {}
     for k, v in stats.items():
-        summary[k] = {**v, "accuracy": v["ok"] / v["n"] if v["n"] else None}
-        table.add_row(k, f"{v['ok']:.0f}/{v['n']:.0f}", f"{100 * v['ok'] / v['n']:.1f}%",
-                      f"{v['no_answer']:.0f}", f"{v['truncated']:.0f}", f"{v['tokens'] / v['n']:.0f}")
+        # 通信エラー等で答えが返らなかった問題は、誤答とは分けて正答率の分母から除く
+        answered = v["n"] - v["errors"]
+        acc_rate = v["ok"] / answered if answered else None
+        summary[k] = {**v, "accuracy": acc_rate}
+        table.add_row(k, f"{v['ok']:.0f}/{answered:.0f}", "-" if acc_rate is None else f"{100 * acc_rate:.1f}%",
+                      f"{v['no_answer']:.0f}", f"{v['truncated']:.0f}", f"{v['errors']:.0f}",
+                      _fmt(v["tokens"] / answered if answered else None, 0))
     console.print(table)
     (out_dir / "quality-summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     log.info("結果: %s", out_dir)
-    return 0
+    return 0 if all(v["errors"] == 0 for v in stats.values()) else 1
 
 
 def _container_running(name: str) -> bool:
