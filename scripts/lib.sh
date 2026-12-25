@@ -81,9 +81,8 @@ bench() {
     stop_all_servers
     return 0
   fi
-  log "ready: ${label} (起動 $((SECONDS - t0))s)"
-  # 起動時間を結果ディレクトリに残す
-  mkdir -p "${REPO}/runs/${label}"
-  echo "$((SECONDS - t0))" >"${REPO}/runs/${label}/startup_seconds.txt"
-  (cd "$REPO" && uv run llm-bench run --label "$label" --base-url "$url" "$@") || log "WARNING: ${label} にエラーあり"
+  local startup=$((SECONDS - t0))
+  log "ready: ${label} (起動 ${startup}s)"
+  # 起動時間も結果ディレクトリに残す (前回の分を退避した後に書くよう、計測側に渡す)
+  (cd "$REPO" && uv run llm-bench run --label "$label" --base-url "$url" --startup-seconds "$startup" "$@") || log "WARNING: ${label} にエラーあり"
 }
