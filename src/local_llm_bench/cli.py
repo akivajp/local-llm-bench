@@ -3,7 +3,7 @@
 サブコマンド:
   run      設定ファイルのシナリオを順に流し、runs/<label>/ に結果を保存する
   wait     サーバーが応答するまで待ち、起動 (モデル読み込み) にかかった秒数を表示する
-  compare  複数の runs/<label>/results.jsonl を並べて比較表を出す
+  compare  複数の runs/<label>/summary.json を並べて比較表を出す
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import subprocess
 import sys
 import time
@@ -99,7 +100,9 @@ def cmd_run(args: argparse.Namespace) -> int:
     setup_logging(Path(args.log) if args.log else out_dir / "bench.log")
 
     # 実効設定を表示・保存する (再現用)
-    cfg_to_save = {**cfg, "label": args.label, "note": args.note, "started_at": datetime.now().isoformat()}
+    # results.jsonl は追記なので、前回までの行と見分けるための ID を、各行・config.yaml・summary.json に書く
+    run_key = f"{datetime.now():%Y%m%d-%H%M%S}-{os.getpid()}"
+    cfg_to_save = {**cfg, "run": run_key, "label": args.label, "note": args.note, "started_at": datetime.now().isoformat()}
     (out_dir / "config.yaml").write_text(
         yaml.safe_dump(cfg_to_save, allow_unicode=True, sort_keys=False), encoding="utf-8"
     )
@@ -156,7 +159,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                         pairs = list(ex.map(lambda _i: _one_request(cfg, scen, idx, None), range(conc)))
                 progress.remove_task(req_task)
                 for r, rec in pairs:
-                    rec["warmup"] = is_warmup
+                    rec = {"run": run_key, **rec, "warmup": is_warmup}
                     rec["concurrency"] = conc
                     jsonl.write(json.dumps(rec, ensure_ascii=False) + "\n")
                     jsonl.flush()
@@ -193,7 +196,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     peaks = monitor.peaks()
     (out_dir / "summary.json").write_text(
         json.dumps(
-            {"label": args.label, "scenarios": [s.__dict__ for s in summaries], "resources": peaks,
+            {"label": args.label, "run": run_key, "scenarios": [s.__dict__ for s in summaries], "resources": peaks,
              "needle": _needle_summary(records), "concurrency_rounds": rounds},
             ensure_ascii=False,
             indent=2,

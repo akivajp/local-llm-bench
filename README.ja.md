@@ -37,6 +37,10 @@ uv run llm-bench compare runs/p2-* --markdown runs/compare.md
 `config.yaml` (実効設定と起動メモ)、`results.jsonl` (1リクエスト1行)、`summary.json`、
 `monitor.csv` (VRAM/RAM の時系列)、`bench.log`、`startup_seconds.txt` (サーバーの起動待ち時間)。
 
+同じラベルで再実行すると、`results.jsonl` には前回の行を残したまま追記し、ほかの集計・設定は今回の分で上書きする。
+`summary.json` と `compare` の値は最後の実行だけのもの。`results.jsonl` の行は `run` (実行ごとの ID。`config.yaml` と `summary.json` にも同じ値がある) で見分ける。
+`run` の無い行は、この ID を付ける前の版で記録したもの。
+
 ## 設定ファイル
 
 | ファイル | 内容 |
