@@ -27,9 +27,13 @@ for q in "${QUANTS[@]}"; do
     --no-vision --drafting on >>"$BATCH_LOG" 2>&1
   MAYA_DOCKER_ENV="$HEADROOM" MAYA_CONFIG="maya-${lc}.json" "${SCRIPTS}/maya.sh" up --gpus 0,1
   bench "p6-maya-glm53-${lc}-2gpu" "$M" llmb-maya --note "Project Maya ${MAYA_VER} ${q} --gpus 0,1, RAM headroom 14GB"
-  (cd "$REPO" && uv run llm-bench quality --label "q-maya-glm53-${lc}-2gpu" --base-url "$M" \
-    --sets data/quality/gsm8k-10.jsonl data/quality/mmmlu-ja-20.jsonl --max-tokens 4096 \
-    --note "Project Maya ${MAYA_VER} ${q} --gpus 0,1") || log "WARNING: quality ${q}"
+  if (cd "$REPO" && uv run llm-bench wait --base-url "$M" --container llmb-maya --timeout 1200); then
+    (cd "$REPO" && uv run llm-bench quality --label "q-maya-glm53-${lc}-2gpu" --base-url "$M" \
+      --sets data/quality/gsm8k-10.jsonl data/quality/mmmlu-ja-20.jsonl --max-tokens 4096 \
+      --note "Project Maya ${MAYA_VER} ${q} --gpus 0,1") || log "WARNING: quality ${q}"
+  else
+    log "ERROR: ${q} のサーバーが応答しないため、品質評価を飛ばします"
+  fi
   "${SCRIPTS}/maya.sh" down
   if [[ "${KEEP:-1}" == "0" ]]; then log "cleanup: ${GGUF}/${q}"; rm -rf "${GGUF:?}/${q}"; fi
 done

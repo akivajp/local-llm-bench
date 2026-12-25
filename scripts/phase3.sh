@@ -5,10 +5,11 @@
 # usage: phase3.sh <model-key> [...]   (省略時は全部)
 #   model-key: qwen35-122b | gpt-oss-120b | nemotron35-super | deepseek-v4-flash | glm53-flash
 # 環境変数: KEEP=1 で計測後もモデルを消さない、SKIP_QUALITY=1 で品質評価を省く、SKIP_SPEED=1 で速度計測を省く
+#           (実行前からあったモデルのフォルダは、KEEP=0 を明示しない限り消さない)
 #           QUALITY_SETS / QUALITY_MAX_TOKENS で品質評価の問題集・出力上限を変える
 #           (既定は GSM8K 10問 + MMMLU-JA 20問、4096 トークン。思考の長いモデルで1時間以上かかるのを避けるため)
 set -euo pipefail
-case "${1:-}" in -h|--help) sed -n '2,9p' "$0"; exit 0 ;; esac
+case "${1:-}" in -h|--help) sed -n '2,10p' "$0"; exit 0 ;; esac
 
 source "$(dirname "$0")/lib.sh"
 BATCH_LOG="${LOGS}/phase3-$(date +%Y%m%d-%H%M%S).log"
@@ -41,6 +42,8 @@ begin_batch
 for key in "${TARGETS[@]}"; do
   IFS='|' read -r repo include first <<<"${MODELS[$key]}"
   dir="${GGUF}/$(basename "$repo")"
+  # 削除してよいのは今回ダウンロードしたものだけ (同じフォルダに別の量子化などが置かれていることがある)
+  existed=0; [[ -e "$dir" ]] && existed=1
   # 分割ファイルの名前は実物から探す (シャード数の想定違いに備える)
   if ! download "$repo" "$include" "$dir"; then
     log "ERROR: ${key} のダウンロードに失敗 (飛ばす)"
@@ -64,10 +67,13 @@ for key in "${TARGETS[@]}"; do
   "${SCRIPTS}/llamacpp.sh" up "$model_path" -sm layer
   if [[ "${SKIP_SPEED:-0}" != "1" ]]; then
     bench "p3-llamacpp-${key}-2gpu-fit" "$L" llmb-llamacpp --note "llama.cpp ${LV} ${model_path} -sm layer --fit"
-  else
-    (cd "$REPO" && uv run llm-bench wait --base-url "$L" --container llmb-llamacpp --timeout 1200)
   fi
-  if [[ "${SKIP_QUALITY:-0}" != "1" ]]; then
+  if [[ "${SKIP_QUALITY:-0}" == "1" ]]; then
+    :
+  elif ! (cd "$REPO" && uv run llm-bench wait --base-url "$L" --container llmb-llamacpp --timeout 1200); then
+    # 落ちたサーバーに問題を送ると、全問エラーの結果で前回の結果を上書きしてしまう
+    log "ERROR: ${key} のサーバーが応答しないため、品質評価を飛ばします"
+  else
     # 2GPU --fit のサーバーをそのまま使って品質評価
     # shellcheck disable=SC2086
     (cd "$REPO" && uv run llm-bench quality --label "q-llamacpp-${key}-2gpu" --base-url "$L" \
@@ -78,7 +84,9 @@ for key in "${TARGETS[@]}"; do
 
   # 再現用にモデルのリビジョンを残してから消す
   "${SCRIPTS}/collect-env.sh" >"${REPO}/runs/env-p3-${key}.md" 2>&1 || true
-  if [[ "${KEEP:-0}" != "1" ]]; then
+  if [[ "$existed" == 1 && "${KEEP:-}" != "0" ]]; then
+    log "keep: ${dir} は実行前からあったため残します (消すには KEEP=0)"
+  elif [[ "${KEEP:-0}" != "1" ]]; then
     log "cleanup: ${dir} を削除"
     rm -rf "$dir"
   fi

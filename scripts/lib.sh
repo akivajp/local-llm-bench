@@ -35,9 +35,13 @@ start_ollama_bench() {
 stop_ollama_bench() {
   local f="${LOGS}/ollama-bench.pid"
   if [[ -f "$f" ]]; then
-    kill "$(cat "$f")" 2>/dev/null || true
+    local pid; pid="$(cat "$f")"
+    # 前回の異常終了や再起動で残った PID が別のプロセスに使い回されていれば、止めない
+    if [[ "$(cat "/proc/${pid}/comm" 2>/dev/null)" == ollama ]]; then
+      kill "$pid" 2>/dev/null || true
+      sleep 2
+    fi
     rm -f "$f"
-    sleep 2
   fi
 }
 
