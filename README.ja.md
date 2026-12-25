@@ -13,6 +13,8 @@ OpenAI 互換 (`/v1/chat/completions`) または Anthropic 互換 (`/v1/messages
 - いずれもクライアント側の時刻で計算する (エンジンの自己申告値は `server_timings` に参考として残すだけ)
 - トークン数は API の usage から取る
 - プロンプト先頭に毎回ランダムな ID を入れ、prefix キャッシュの影響を除く
+  (ID より前にあるチャットテンプレートの固定部分は除けない。llama.cpp の short では入力 66〜143 トークンのうち 1〜60 トークンが
+  キャッシュから読まれており、short の prefill tok/s はその分高めに出ている。ctx8k / ctx32k には影響しない)
 - 計測中は GPU ごとの VRAM・使用率とホスト RAM を 0.5 秒間隔で記録する
 
 ## 使い方
