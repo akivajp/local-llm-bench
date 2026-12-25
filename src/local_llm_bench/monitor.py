@@ -49,12 +49,13 @@ class ResourceMonitor:
         if self.csv_path is not None and self.samples:
             self.csv_path.parent.mkdir(parents=True, exist_ok=True)
             with self.csv_path.open("w") as f:
-                n = len(self.samples[0].gpu_mem_mib)
+                n = max(len(s.gpu_mem_mib) for s in self.samples)
                 cols = [f"gpu{i}_mem_mib" for i in range(n)] + [f"gpu{i}_util" for i in range(n)]
                 f.write(",".join(["t", *cols, "host_used_gib", "disk_read_gbps"]) + "\n")
                 prev = self.samples[0]
                 for s in self.samples:
-                    vals = [str(v) for v in s.gpu_mem_mib + s.gpu_util]
+                    # GPU の値が取れなかったサンプルは空欄にして列をそろえる
+                    vals = [str(v) for v in s.gpu_mem_mib + s.gpu_util] or [""] * (2 * n)
                     gbps = _rate_gbps(prev, s)
                     prev = s
                     f.write(",".join([f"{s.t:.2f}", *vals, f"{s.host_used_gib:.2f}", f"{gbps:.3f}"]) + "\n")
@@ -63,11 +64,12 @@ class ResourceMonitor:
         """GPU ごとの VRAM ピーク (MiB)、平均使用率 (%)、ホスト RAM ピーク (GiB) を返す。"""
         if not self.samples:
             return {}
-        n = len(self.samples[0].gpu_mem_mib)
+        gpu_samples = [s for s in self.samples if s.gpu_mem_mib]   # nvidia-smi が失敗した回は除く
+        n = min((len(s.gpu_mem_mib) for s in gpu_samples), default=0)
         out: dict[str, float] = {}
         for i in range(n):
-            out[f"gpu{i}_mem_peak_mib"] = max(s.gpu_mem_mib[i] for s in self.samples)
-            utils = [s.gpu_util[i] for s in self.samples]
+            out[f"gpu{i}_mem_peak_mib"] = max(s.gpu_mem_mib[i] for s in gpu_samples)
+            utils = [s.gpu_util[i] for s in gpu_samples]
             out[f"gpu{i}_util_mean"] = sum(utils) / len(utils)
         out["host_used_peak_gib"] = max(s.host_used_gib for s in self.samples)
         # ディスク読み込み: 全体の平均とピーク (GB/s)、合計 (GB)
@@ -90,24 +92,35 @@ class ResourceMonitor:
             self._stop.wait(self.interval)
 
 
+def _int_or_zero(text: str) -> int:
+    """nvidia-smi の値を整数にする。対応していない項目 ([N/A] 等) は 0 とする。"""
+    try:
+        return int(text.strip())
+    except ValueError:
+        return 0
+
+
 def _sample(t: float) -> Sample:
-    """nvidia-smi と /proc/meminfo から1サンプルを取る。"""
-    out = subprocess.run(
-        [
-            "nvidia-smi",
-            "--query-gpu=memory.used,utilization.gpu",
-            "--format=csv,noheader,nounits",
-        ],
-        capture_output=True,
-        text=True,
-        timeout=5,
-        check=True,
-    ).stdout
+    """nvidia-smi と /proc/meminfo から1サンプルを取る。nvidia-smi が使えなければ GPU の値だけを空にする。"""
     mem, util = [], []
+    try:
+        out = subprocess.run(
+            [
+                "nvidia-smi",
+                "--query-gpu=memory.used,utilization.gpu",
+                "--format=csv,noheader,nounits",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        out = ""
     for line in out.strip().splitlines():
-        m, u = (int(x.strip()) for x in line.split(","))
-        mem.append(m)
-        util.append(u)
+        m, u = line.split(",")
+        mem.append(_int_or_zero(m))
+        util.append(_int_or_zero(u))
     return Sample(t=t, gpu_mem_mib=mem, gpu_util=util, host_used_gib=host_used_gib(),
                   disk_read_bytes=nvme_read_bytes())
 
