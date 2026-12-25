@@ -27,3 +27,12 @@ def test_unicode_line_separators_do_not_split_sse(monkeypatch: pytest.MonkeyPatc
     r = _request(monkeypatch, f"data: {chunk}\r\n\r\ndata: [DONE]\r\n\r\n")
     assert r.error is None
     assert r.extra["content"] == text
+
+
+def test_openai_error_in_stream_is_recorded(monkeypatch: pytest.MonkeyPatch) -> None:
+    # HTTP 200 で始まったストリームの途中のエラーを、成功した試行として集計しない
+    r = _request(
+        monkeypatch,
+        'data: {"choices":[{"delta":{"content":"a"}}]}\n\ndata: {"error":{"code":500,"message":"oom"}}\n\n',
+    )
+    assert r.error is not None and "oom" in r.error

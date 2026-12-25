@@ -182,6 +182,10 @@ def _consume_openai(
         if data == "[DONE]":
             break
         chunk = json.loads(data)
+        if chunk.get("error"):
+            # HTTP 200 で始まった後の失敗 (llama.cpp 等)。途中までの出力を成功として数えない
+            result.error = f"stream error: {json.dumps(chunk, ensure_ascii=False)[:500]}"
+            break
         for choice in chunk.get("choices") or []:
             delta = choice.get("delta") or {}
             # 本文のほか、思考の文 (reasoning_content / reasoning) も生成トークンとして数える
