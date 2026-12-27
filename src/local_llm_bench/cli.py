@@ -12,6 +12,7 @@ import argparse
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import time
@@ -92,6 +93,43 @@ def load_config(args: argparse.Namespace) -> dict[str, Any]:
     return cfg
 
 
+# 再実行のときに前回の分を残すファイル。先頭の設定ファイルから、前回の実行の ID を読む
+# (results.jsonl と *.log は追記なので、ここには含めない)
+RUN_FILES = ("config.yaml", "summary.json", "monitor.csv", "startup_seconds.txt")
+QUALITY_FILES = ("quality-config.yaml", "quality-summary.json", "quality.jsonl")
+
+
+def keep_previous(out_dir: Path, names: tuple[str, ...]) -> Path | None:
+    """前回の結果を out_dir/previous/<前回の実行の ID>/ に移す。前回が無ければ None。
+
+    out_dir の直下には常に最新の結果だけを置く。`compare runs/p2-*` のような指定に、過去の分が混ざらないようにするため。
+    """
+    files = [out_dir / n for n in names if (out_dir / n).exists()]
+    if not any(f.name in names[:2] for f in files):
+        return None  # 設定も集計も無ければ、まだ実行していない
+    config = out_dir / names[0]
+    try:
+        saved = yaml.safe_load(config.read_text(encoding="utf-8"))
+    except (OSError, ValueError, yaml.YAMLError):  # 無い・壊れている
+        saved = None
+    saved = saved if isinstance(saved, dict) else {}
+    run_id = str(saved.get("run") or "")
+    if not re.fullmatch(r"[\w-]+", run_id):  # ID を付ける前の版と quality では、開始日時から作る
+        try:
+            started = datetime.fromisoformat(str(saved.get("started_at")))
+        except ValueError:
+            started = datetime.fromtimestamp(files[0].stat().st_mtime)
+        run_id = f"{started:%Y%m%d-%H%M%S}"
+    dest, n = out_dir / "previous" / run_id, 1
+    while any((dest / f.name).exists() for f in files):
+        n += 1
+        dest = out_dir / "previous" / f"{run_id}-{n}"
+    dest.mkdir(parents=True, exist_ok=True)
+    for f in files:
+        f.replace(dest / f.name)
+    return dest
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     """シナリオを実行して結果を保存する。"""
     cfg = load_config(args)
@@ -101,6 +139,10 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     # 実効設定を表示・保存する (再現用)
     # results.jsonl は追記なので、前回までの行と見分けるための ID を、各行・config.yaml・summary.json に書く
+    if previous := keep_previous(out_dir, RUN_FILES):
+        log.info("前回の結果を移しました: %s", previous)
+    if args.startup_seconds is not None:
+        (out_dir / "startup_seconds.txt").write_text(f"{args.startup_seconds:g}\n", encoding="utf-8")
     run_key = f"{datetime.now():%Y%m%d-%H%M%S}-{os.getpid()}"
     cfg_to_save = {**cfg, "run": run_key, "label": args.label, "note": args.note, "started_at": datetime.now().isoformat()}
     (out_dir / "config.yaml").write_text(
@@ -364,6 +406,8 @@ def cmd_quality(args: argparse.Namespace) -> int:
     items = [it for p in args.sets for it in load_set(Path(p))]
     log.info("label=%s api=%s base_url=%s 問題数=%d max_tokens=%d extra_body=%s note=%s",
              args.label, args.api, args.base_url, len(items), args.max_tokens, extra, args.note)
+    if previous := keep_previous(out_dir, QUALITY_FILES):
+        log.info("前回の結果を移しました: %s", previous)
     (out_dir / "quality-config.yaml").write_text(
         yaml.safe_dump({**vars(args), "func": None, "started_at": datetime.now().isoformat()},
                        allow_unicode=True, sort_keys=False),
@@ -502,6 +546,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--extra-body", help='ボディに足す JSON (例: \'{"chat_template_kwargs":{"enable_thinking":false}}\')')
     r.add_argument("--stop-on-error", action="store_true", help="エラーが出たら残りを中止する")
     r.add_argument("--concurrency", type=int, help="1回に同時に送るリクエスト数 (合計スループットを測る。既定 1)")
+    r.add_argument("--startup-seconds", type=float, help="サーバーの起動にかかった秒数 (startup_seconds.txt に保存)")
     r.set_defaults(func=cmd_run)
 
     w = sub.add_parser("wait", help="サーバーの起動を待つ")

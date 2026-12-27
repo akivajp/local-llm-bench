@@ -37,8 +37,13 @@ uv run llm-bench compare runs/p2-* --markdown runs/compare.md
 `config.yaml` (実効設定と起動メモ)、`results.jsonl` (1リクエスト1行)、`summary.json`、
 `monitor.csv` (VRAM/RAM の時系列)、`bench.log`、`startup_seconds.txt` (サーバーの起動待ち時間)。
 
-同じラベルで再実行すると、`results.jsonl` には前回の行を残したまま追記し、ほかの集計・設定は今回の分で上書きする。
-`summary.json` と `compare` の値は最後の実行だけのもの。`results.jsonl` の行は `run` (実行ごとの ID。`config.yaml` と `summary.json` にも同じ値がある) で見分ける。
+同じラベルで再実行すると、前回の `config.yaml`・`summary.json`・`monitor.csv`・`startup_seconds.txt` を
+`runs/<label>/previous/<前回の実行の ID>/` に移してから、今回の分を直下に書く (`llm-bench quality` の `quality*.json*`・`quality-config.yaml` も同じ)。
+`results.jsonl` と `*.log` は移さず、前回の行を残したまま追記する。
+直下の `summary.json` と、`compare runs/<label>` の値は最後の実行だけのもの。過去の分も並べるには
+`llm-bench compare runs/<label> runs/<label>/previous/*` とする (過去の分のラベルは ID で表示される)。
+途中で止めた再実行では直下に `summary.json` ができないので、その前の結果は `previous/` にあるものを見る。過去の分が不要なら `previous/` ごと消してよい。
+`results.jsonl` の行は `run` (実行ごとの ID。`config.yaml` と `summary.json` にも同じ値がある) で見分ける。
 `run` の無い行は、この ID を付ける前の版で記録したもの。
 
 ## 設定ファイル

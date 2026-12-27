@@ -73,3 +73,16 @@ def test_stop_ollama_does_not_kill_reused_pid(sandbox: tuple[Path, dict[str, str
     finally:
         victim.kill()
         victim.wait()
+
+
+def test_bench_leaves_startup_time_to_the_run_command(sandbox: tuple[Path, dict[str, str]]) -> None:
+    """起動時間を先に書いて前回の値を消さないよう、計測のコマンドに渡す。"""
+    repo, env = sandbox
+    (repo.parent / "bin/uv").write_text(f'#!/bin/sh\necho "$*" >>"{repo.parent}/uv.log"\n')
+    old = repo / "runs/x/startup_seconds.txt"
+    old.parent.mkdir()
+    old.write_text("99\n")
+    subprocess.run(["bash", "-c", f'source "{repo}/scripts/lib.sh"; bench x http://127.0.0.1:1 - --note "a b"'], env=env, check=True)
+    assert old.read_text() == "99\n"
+    last = (repo.parent / "uv.log").read_text().splitlines()[-1]
+    assert "llm-bench run --label x" in last and "--startup-seconds" in last and last.endswith("--note a b")
