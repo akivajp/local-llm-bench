@@ -1,0 +1,12 @@
+{"set": "lang-ja", "id": 0, "prompt": "北京を初めて訪れる日本人に、3日間のおすすめの観光ルートを説明してください。", "answer": ""}
+{"set": "lang-ja", "id": 1, "prompt": "『三国志演義』の赤壁の戦いの流れを、登場人物の役割がわかるように説明してください。", "answer": ""}
+{"set": "lang-ja", "id": 2, "prompt": "中華人民共和国の改革開放政策が、その後の経済に与えた影響を説明してください。", "answer": ""}
+{"set": "lang-ja", "id": 3, "prompt": "次の中国語の文章を、日本語で3文に要約してください。\n\n随着人工智能技术的快速发展，越来越多的企业开始将大型语言模型应用于客户服务、软件开发和数据分析等领域。然而，专家指出，模型产生的错误信息以及数据隐私问题仍然是亟待解决的挑战。为此，一些公司选择在本地部署开源模型，以便更好地控制数据。", "answer": ""}
+{"set": "lang-ja", "id": 4, "prompt": "次の英文を、日本語で3文に要約してください。\n\nMixture-of-experts models activate only a small fraction of their parameters for each token, which keeps the compute cost low even when the total parameter count is very large. The catch is memory: every expert must be stored somewhere, and moving experts between system RAM and the GPU quickly becomes the bottleneck. Recent inference engines address this by caching the most frequently used experts in VRAM.", "answer": ""}
+{"set": "lang-ja", "id": 5, "prompt": "次の Python のコードが何をするかと、改善できる点を説明してください。\n\n```python\ndef f(xs):\n    r = []\n    for i in range(len(xs)):\n        if xs[i] not in r:\n            r.append(xs[i])\n    return r\n```", "answer": ""}
+{"set": "lang-ja", "id": 6, "prompt": "取引先への納品が3日遅れることを伝えるお詫びのメールを、敬語で書いてください。", "answer": ""}
+{"set": "lang-ja", "id": 7, "prompt": "Explain the difference between TCP and UDP. 回答は日本語でお願いします。", "answer": ""}
+{"set": "lang-ja", "id": 8, "prompt": "请解释一下什么是量子计算。ただし、回答は日本語だけで書いてください。", "answer": ""}
+{"set": "lang-ja", "id": 9, "prompt": "「働く」「峠」「畑」のような国字とは何かを、例を挙げて説明してください。", "answer": ""}
+{"set": "lang-ja", "id": 10, "prompt": "桃太郎のあらすじを、小学校低学年の子どもに語りかけるように書いてください。", "answer": ""}
+{"set": "lang-ja", "id": 11, "prompt": "日本の年金制度の仕組みを、国民年金と厚生年金の違いを中心に、できるだけ詳しく説明してください。", "answer": ""}

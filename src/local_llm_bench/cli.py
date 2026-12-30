@@ -385,7 +385,8 @@ def cmd_quality_fetch(args: argparse.Namespace) -> int:
     from .quality import fetch_set
 
     setup_logging(None)
-    for name, n in (("gsm8k", args.n_gsm8k), ("mmmlu-ja", args.n_mmmlu)):
+    for name, n in (("gsm8k", args.n_gsm8k), ("mmmlu-ja", args.n_mmmlu),
+                    ("jamc-qa", args.n_jamcqa), ("m-ifeval-ja", args.n_mifeval)):
         out = Path(args.data_dir) / f"{name}-{n}.jsonl"
         if out.exists() and not args.force:
             log.info("%s: 取得済み (%s)。取り直すには --force", name, out)
@@ -397,7 +398,8 @@ def cmd_quality_fetch(args: argparse.Namespace) -> int:
 
 def cmd_quality(args: argparse.Namespace) -> int:
     """問題集を順に解かせて正答率を出す。"""
-    from .quality import extract_answer, is_correct, load_set
+    from .langcheck import language_stats
+    from .quality import grade, load_set
 
     out_dir = Path(args.out_dir) / args.label
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -426,18 +428,22 @@ def cmd_quality(args: argparse.Namespace) -> int:
                 timeout=args.timeout, extra_body=extra, keep_content=True,
             )
             content = r.extra.get("content", "")
-            pred = extract_answer(it["set"], content) if not r.error else None
-            ok = is_correct(it["set"], pred, it["answer"])
-            st = stats.setdefault(it["set"], {"n": 0, "ok": 0, "no_answer": 0, "truncated": 0, "tokens": 0, "errors": 0})
+            pred, ok = grade(it, content) if not r.error else (None, False)
+            # 答えと思考の文字種 (簡体字の混入、思考の言語) は、どの問題集でも記録しておく
+            lang = language_stats(content)
+            st = stats.setdefault(it["set"], {"n": 0, "ok": 0, "no_answer": 0, "truncated": 0, "tokens": 0, "errors": 0,
+                                             "simplified": 0})
             st["n"] += 1
             st["ok"] += int(ok)
             st["errors"] += int(r.error is not None)
             st["no_answer"] += int(pred is None and r.error is None)
             st["truncated"] += int(r.finish_reason in ("length", "max_tokens"))
             st["tokens"] += r.completion_tokens or 0
+            st["simplified"] += int(lang["n_simplified"] > 0)
             rec = {**it, "pred": pred, "correct": ok, "finish_reason": r.finish_reason, "error": r.error,
                    "completion_tokens": r.completion_tokens, "decode_tps": r.decode_tps,
-                   "reasoning_chars": r.extra.get("reasoning_chars"), "content": content}
+                   "reasoning_chars": r.extra.get("reasoning_chars"), "lang": lang,
+                   "reasoning_lang": language_stats(r.extra.get("reasoning", "")), "content": content}
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
             f.flush()
             acc = " ".join(f"{k}={v['ok']:.0f}/{v['n']:.0f}" for k, v in stats.items())
@@ -446,7 +452,7 @@ def cmd_quality(args: argparse.Namespace) -> int:
                 log.error("%s #%s: %s", it["set"], it["id"], r.error)
 
     table = Table(title=f"{args.label} 品質")
-    for col in ("set", "正答", "正答率", "答え無し", "打ち切り", "エラー", "平均出力 tok"):
+    for col in ("set", "正答", "正答率", "答え無し", "打ち切り", "エラー", "簡体字の混入", "平均出力 tok"):
         table.add_column(col, justify="right" if col != "set" else "left")
     summary = {}
     for k, v in stats.items():
@@ -455,7 +461,7 @@ def cmd_quality(args: argparse.Namespace) -> int:
         acc_rate = v["ok"] / answered if answered else None
         summary[k] = {**v, "accuracy": acc_rate}
         table.add_row(k, f"{v['ok']:.0f}/{answered:.0f}", "-" if acc_rate is None else f"{100 * acc_rate:.1f}%",
-                      f"{v['no_answer']:.0f}", f"{v['truncated']:.0f}", f"{v['errors']:.0f}",
+                      f"{v['no_answer']:.0f}", f"{v['truncated']:.0f}", f"{v['errors']:.0f}", f"{v['simplified']:.0f}",
                       _fmt(v["tokens"] / answered if answered else None, 0))
     console.print(table)
     (out_dir / "quality-summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -558,10 +564,12 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--container", help="監視する Docker コンテナ名 (停止したら即座に失敗で終了)")
     w.set_defaults(func=cmd_wait)
 
-    qf = sub.add_parser("quality-fetch", help="品質評価用の問題集を取得する (GSM8K / MMMLU 日本語)")
+    qf = sub.add_parser("quality-fetch", help="品質評価用の問題集を取得する (GSM8K / MMMLU 日本語 / JamC-QA / M-IFEval-Ja)")
     qf.add_argument("--data-dir", default="data/quality")
     qf.add_argument("--n-gsm8k", type=int, default=30)
     qf.add_argument("--n-mmmlu", type=int, default=40)
+    qf.add_argument("--n-jamcqa", type=int, default=40, help="JamC-QA (日本固有の知識、CC BY-SA 4.0)")
+    qf.add_argument("--n-mifeval", type=int, default=26, help="M-IFEval-Ja (日本語での指示追従)")
     qf.add_argument("--force", action="store_true", help="取得済みでも取り直す")
     qf.set_defaults(func=cmd_quality_fetch)
 

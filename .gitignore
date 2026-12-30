@@ -4,3 +4,6 @@ __pycache__/
 .pytest_cache/
 # この機械固有の設定 (GPU テナントのコンテナ名など)
 scripts/local.env
+
+# CC BY-SA 4.0 の問題集はリポジトリに含めず、quality-fetch で取得する
+data/quality/jamc-qa-*.jsonl

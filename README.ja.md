@@ -53,6 +53,23 @@ uv run llm-bench compare runs/p2-* --markdown runs/compare.md
 | `configs/default.yaml` | short (入力約120 → 出力512) / ctx8k (約7,800 → 256) / ctx32k (約31,500 → 128) |
 | `configs/workloads.yaml` | 内容の異なる入力: 日本語の随筆 / コード生成 / 8K トークンのコード読み込み |
 
+## 日本語の評価 (`llm-bench quality`)
+
+```sh
+uv run llm-bench quality-fetch   # 問題集を data/quality/ に取得する
+uv run llm-bench quality --label my-model --base-url http://127.0.0.1:18080 \
+  --sets data/quality/jamc-qa-40.jsonl data/quality/m-ifeval-ja-26.jsonl data/quality/lang-ja-12.jsonl
+```
+
+| 問題集 | 見るもの | 出典 |
+|---|---|---|
+| `jamc-qa-40` | 日本固有の知識 (4択) | [sbintuitions/JamC-QA](https://huggingface.co/datasets/sbintuitions/JamC-QA) (CC BY-SA 4.0。リポジトリには含めない) |
+| `m-ifeval-ja-26` | 日本語での指示追従 (26種類を1問ずつ) | [tokyotech-llm/M-IFEval-Ja](https://huggingface.co/datasets/tokyotech-llm/M-IFEval-Ja) (Apache-2.0) の抜粋 |
+| `lang-ja-12` | 中国語や英語に引きずられず、日本語だけで答えるか | 自作 |
+
+M-IFEval-Ja は、形態素解析が要らない指示だけを使い、キーワードは部分文字列で数えるので、公開されているスコアとは比べられない。
+どの問題集でも、答えに混ざった簡体字と、思考部分の文字種を記録する。
+
 ## 計測スクリプト (scripts/)
 
 モデルは `~/llm-lab/gguf/` に置く前提。エンジンは Docker で起動する。

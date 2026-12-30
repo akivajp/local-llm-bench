@@ -2,6 +2,8 @@
 
 - GSM8K (英語の算数、数値で答える) と MMMLU の日本語版 (JA_JP、4択) から等間隔に抜き出す。
 - 問題は HF の datasets-server API で取得し、data/quality/*.jsonl に保存して使い回す (再現用)。
+- 日本語の力は JamC-QA (日本固有の知識、4択) と M-IFEval-Ja (日本語での指示追従)、
+  日本語で答え続けるかは自作の lang-ja (data/quality/lang-ja-12.jsonl) で見る。判定は langcheck.py。
 - 本文 (思考部分を除く) の「答え: X」から解答を取り出して採点する。
 
 速度計測ではないので、少数の問題での「明らかな劣化が無いか」の確認に留まる (統計的な差は言えない)。
@@ -19,6 +21,8 @@ from typing import Any
 
 import httpx
 
+from .langcheck import CHECKERS, check_instructions, is_japanese
+
 DATASETS_SERVER = "https://datasets-server.huggingface.co/rows"
 
 # 問題集の定義: (名前, HF データセット, config, split, 全件数, 抜き出す件数)
@@ -27,6 +31,12 @@ SETS: dict[str, dict[str, Any]] = {
     "mmmlu-ja": {
         "dataset": "openai/MMMLU", "config": "JA_JP", "split": "test", "total": 14042,
         "csv": "https://huggingface.co/datasets/openai/MMMLU/resolve/main/test/mmlu_JA-JP.csv",
+    },
+    "jamc-qa": {"dataset": "sbintuitions/JamC-QA", "config": "v1.0", "split": "test", "total": 2309},
+    "m-ifeval-ja": {
+        "dataset": "tokyotech-llm/M-IFEval-Ja", "total": 172,
+        "jsonl": "https://huggingface.co/datasets/tokyotech-llm/M-IFEval-Ja/resolve/"
+                 "f42d9f0c9bd3e1be76b47c84143cd94d98eada8b/test.jsonl",
     },
 }
 
@@ -42,6 +52,10 @@ PROMPT_MMMLU = (
 def fetch_set(name: str, n: int, out_path: Path) -> list[dict[str, Any]]:
     """問題集から n 件を等間隔に取得して JSONL に保存し、その内容を返す。"""
     spec = SETS[name]
+    if "jsonl" in spec:
+        items = _pick_instructions(name, _download_jsonl(spec["jsonl"]), n)
+        _write_jsonl(out_path, items)
+        return items
     stride = spec["total"] // n
     items: list[dict[str, Any]] = []
     if "csv" in spec:
@@ -88,6 +102,32 @@ def _download_csv(url: str) -> list[dict[str, str]]:
     return list(csv.DictReader(io.StringIO(r.content.decode("utf-8-sig"))))
 
 
+def _download_jsonl(url: str) -> list[dict[str, Any]]:
+    """JSONL をダウンロードして行のリストで返す (数百行の小さなもの)。"""
+    r = httpx.get(url, timeout=120, follow_redirects=True)
+    r.raise_for_status()
+    return [json.loads(line) for line in r.text.splitlines() if line.strip()]
+
+
+def _pick_instructions(name: str, rows: list[dict[str, Any]], n: int) -> list[dict[str, Any]]:
+    """判定できる指示だけの問題から、指示の種類が偏らないように n 件を選ぶ (種類ごとに1件ずつ順に取る)。"""
+    by_kind: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        ids = row["instruction_id_list"]
+        if any(i not in CHECKERS for i in ids):
+            continue
+        checks = [{"id": i, "kwargs": {k: v for k, v in kw.items() if v is not None}}
+                  for i, kw in zip(ids, row["kwargs"], strict=True)]
+        by_kind.setdefault(ids[0], []).append(
+            {"set": name, "id": row["key"], "prompt": row["prompt"], "answer": "", "checks": checks})
+    picked: list[dict[str, Any]] = []
+    while len(picked) < n and any(by_kind.values()):
+        for kind in sorted(by_kind):
+            if by_kind[kind] and len(picked) < n:
+                picked.append(by_kind[kind].pop(0))
+    return picked
+
+
 def _normalize(name: str, offset: int, row: dict[str, Any]) -> dict[str, Any]:
     """データセットの行を {id, prompt, answer} に揃える。"""
     if name == "gsm8k":
@@ -97,7 +137,23 @@ def _normalize(name: str, offset: int, row: dict[str, Any]) -> dict[str, Any]:
     if name == "mmmlu-ja":
         prompt = PROMPT_MMMLU.format(q=row["Question"], a=row["A"], b=row["B"], c=row["C"], d=row["D"])
         return {"set": name, "id": offset, "prompt": prompt, "answer": row["Answer"].strip(), "subject": row["Subject"]}
+    if name == "jamc-qa":
+        prompt = PROMPT_MMMLU.format(q=row["question"], **{k: row[f"choice{i}"] for i, k in enumerate("abcd")})
+        return {"set": name, "id": offset, "prompt": prompt, "answer": "ABCD"[row["answer_index"]],
+                "subject": row["category"]}
     raise ValueError(name)
+
+
+def grade(item: dict[str, Any], content: str) -> tuple[str | None, bool]:
+    """1問を採点して (取り出した解答, 正解か) を返す。指示追従と言語追従性は、解答の代わりに合否を文字で返す。"""
+    if item["set"] == "m-ifeval-ja":
+        ok = check_instructions(content, item["checks"])
+    elif item["set"] == "lang-ja":
+        ok = is_japanese(content)
+    else:
+        pred = extract_answer(item["set"], content)
+        return pred, is_correct(item["set"], pred, item["answer"])
+    return ("ok" if ok else "ng") if content.strip() else None, ok
 
 
 def load_set(path: Path) -> list[dict[str, Any]]:

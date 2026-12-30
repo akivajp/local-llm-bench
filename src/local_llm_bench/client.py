@@ -93,7 +93,8 @@ def run_request(
         timeout: 読み取りタイムアウト秒。
         extra_body: エンジン固有のパラメータ (chat_template_kwargs 等) をボディに足す。
         on_token: 生成チャンクを受け取るたびに呼ばれるコールバック。
-        keep_content: True なら本文 (思考部分を除く) の全文を extra["content"] に残す (品質評価用)。
+        keep_content: True なら本文 (思考部分を除く) の全文を extra["content"] に、
+            思考部分を extra["reasoning"] に残す (品質評価用)。
     """
     base = base_url.rstrip("/")
     body: dict[str, Any] = {
@@ -125,6 +126,7 @@ def run_request(
     n_chunks = 0
     text: list[str] = []
     content: list[str] = []
+    reasoning: list[str] = []
     reasoning_chars = 0
 
     def mark_token(piece: str, is_content: bool = True) -> None:
@@ -142,6 +144,7 @@ def run_request(
                 content.append(piece)
             else:
                 reasoning_chars += len(piece)
+                reasoning.append(piece)
         if on_token is not None:
             on_token(n_chunks)
 
@@ -170,6 +173,7 @@ def run_request(
     if keep_content:
         result.extra["content"] = "".join(content)
         result.extra["reasoning_chars"] = reasoning_chars
+        result.extra["reasoning"] = "".join(reasoning)
     result.text_head = "".join(text)[:400]
     return result
 
